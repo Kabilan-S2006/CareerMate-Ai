@@ -237,6 +237,42 @@ class InputTooLongError(AnalysisError):
     """Raised when an input exceeds the safe analysis size."""
 
 
+def request_groq_completion(messages, response_format, max_completion_tokens):
+    """Make a structured Groq request using the shared secure configuration."""
+    load_dotenv()
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise MissingAPIKeyError(
+            "Groq API key is missing. Add GROQ_API_KEY to your local .env file."
+        )
+
+    model = os.getenv("GROQ_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    try:
+        client = Groq(api_key=api_key)
+        return client.chat.completions.create(
+            model=model,
+            messages=messages,
+            response_format=response_format,
+            max_completion_tokens=max_completion_tokens,
+        )
+    except AuthenticationError:
+        raise InvalidAPIKeyError(
+            "Groq rejected the API key. Check GROQ_API_KEY in your .env file."
+        ) from None
+    except RateLimitError:
+        raise RateLimitErrorForUser(
+            "Groq's rate limit was reached. Wait a little and try again."
+        ) from None
+    except APIConnectionError:
+        raise GroqConnectionErrorForUser(
+            "Could not connect to Groq. Check your internet connection and try again."
+        ) from None
+    except APIStatusError:
+        raise GroqServiceError(
+            "Groq could not complete the request. Please try again later."
+        ) from None
+
+
 def _validate_analysis(data):
     """Check that the parsed response has all expected sections and field types."""
     section_fields = {
@@ -321,14 +357,6 @@ def analyze_resume_and_job(resume_text, job_description):
             "characters or shorter. Please shorten the text and try again."
         )
 
-    load_dotenv()
-    api_key = os.getenv("GROQ_API_KEY", "").strip()
-    if not api_key:
-        raise MissingAPIKeyError(
-            "Groq API key is missing. Add GROQ_API_KEY to your local .env file."
-        )
-
-    model = os.getenv("GROQ_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
     source_text = json.dumps(
         {
             "resume": resume_text,
@@ -337,36 +365,17 @@ def analyze_resume_and_job(resume_text, job_description):
         ensure_ascii=False,
     )
 
-    try:
-        client = Groq(api_key=api_key)
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": source_text},
-            ],
-            response_format={
-                "type": "json_schema",
-                "json_schema": ANALYSIS_SCHEMA,
-            },
-            max_completion_tokens=4000,
-        )
-    except AuthenticationError:
-        raise InvalidAPIKeyError(
-            "Groq rejected the API key. Check GROQ_API_KEY in your .env file."
-        ) from None
-    except RateLimitError:
-        raise RateLimitErrorForUser(
-            "Groq's rate limit was reached. Wait a little and try again."
-        ) from None
-    except APIConnectionError:
-        raise GroqConnectionErrorForUser(
-            "Could not connect to Groq. Check your internet connection and try again."
-        ) from None
-    except APIStatusError:
-        raise GroqServiceError(
-            "Groq could not complete the request. Please try again later."
-        ) from None
+    response = request_groq_completion(
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": source_text},
+        ],
+        response_format={
+            "type": "json_schema",
+            "json_schema": ANALYSIS_SCHEMA,
+        },
+        max_completion_tokens=4000,
+    )
 
     if not response.choices:
         raise InvalidAIResponseError(

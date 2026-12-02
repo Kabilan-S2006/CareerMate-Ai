@@ -1,280 +1,279 @@
-"""CareerMate AI: upload a resume and compare it with a job description."""
+"""CareerMate AI: resume analysis, semantic matching, and improvement tools."""
+
+import hashlib
 
 import streamlit as st
 
-from utils.groq_analyzer import (
-    AnalysisError,
-    EmptyJobDescriptionError,
-    EmptyResumeError,
-    analyze_resume_and_job,
+from ui.pages import (
+    render_about,
+    render_dashboard,
+    render_improvement_studio,
+    render_resume_analyzer,
+    render_semantic_matching,
 )
-from utils.pdf_extractor import (
-    MAX_PDF_SIZE_MB,
-    extract_pdf_text,
-    validate_upload,
+from ui.styles import apply_styles
+from utils.groq_analyzer import AnalysisError, analyze_resume_and_job
+from utils.pdf_extractor import extract_pdf_text, validate_upload
+from utils.report_generator import generate_improvement_report
+from utils.resume_improver import (
+    analyze_resume_improvements,
+    build_improvement_dashboard,
+    rewrite_resume_bullet,
 )
 from utils.semantic_matcher import analyze_semantic_match, load_embedding_model
 
 
-def show_list(title, items):
-    """Display a heading and a list, including a helpful empty state."""
-    st.markdown(f"**{title}**")
-    if items:
-        st.write(items)
-    else:
-        st.caption("Nothing was clearly identified in the provided text.")
-
-
-def show_analysis(analysis):
-    """Display each part of the structured Groq response."""
-    resume = analysis["resume"]
-    job = analysis["job_description"]
-    comparison = analysis["comparison"]
-    suggestions = analysis["suggestions"]
-
-    st.header("Resume analysis")
-    st.write(resume["summary"])
-    resume_columns = st.columns(2)
-    with resume_columns[0]:
-        show_list("Technical skills", resume["technical_skills"])
-        show_list("Programming languages", resume["programming_languages"])
-        show_list("Soft skills", resume["soft_skills"])
-        show_list("Relevant experience", resume["relevant_experience"])
-    with resume_columns[1]:
-        show_list("Tools and technologies", resume["tools_and_technologies"])
-        show_list("Education", resume["education"])
-        show_list("Projects", resume["projects"])
-
-    st.header("Job description analysis")
-    st.markdown(f"**Job title:** {job['job_title'] or 'Not specified'}")
-    st.write(job["summary"])
-    job_columns = st.columns(2)
-    with job_columns[0]:
-        show_list("Required technical skills", job["required_technical_skills"])
-        show_list("Preferred skills", job["preferred_skills"])
-    with job_columns[1]:
-        show_list("Responsibilities", job["responsibilities"])
-        show_list("Experience requirements", job["experience_requirements"])
-
-    st.header("Resume and job comparison")
-    metric_columns = st.columns(2)
-    metric_columns[0].metric(
-        "Matching technical skills",
-        len(comparison["matching_technical_skills"]),
-    )
-    metric_columns[1].metric(
-        "Missing technical skills",
-        len(comparison["missing_technical_skills"]),
-    )
-    st.caption(
-        "These counts are based on the AI's text comparison. They are not a "
-        "complete semantic match or a prediction of hiring success."
-    )
-
-    comparison_columns = st.columns(2)
-    with comparison_columns[0]:
-        show_list(
-            "Matching technical skills",
-            comparison["matching_technical_skills"],
-        )
-        show_list("Matching soft skills", comparison["matching_soft_skills"])
-        show_list(
-            "Relevant resume projects",
-            comparison["relevant_resume_projects"],
-        )
-    with comparison_columns[1]:
-        show_list(
-            "Missing technical skills",
-            comparison["missing_technical_skills"],
-        )
-        show_list(
-            "Missing or unclear qualifications",
-            comparison["missing_or_unclear_qualifications"],
-        )
-        show_list("Areas to improve", comparison["areas_to_improve"])
-
-    st.header("Resume improvement suggestions")
-    suggestion_columns = st.columns(2)
-    with suggestion_columns[0]:
-        show_list("Skills to highlight", suggestions["skills_to_highlight"])
-        show_list(
-            "Projects to highlight",
-            suggestions["relevant_projects_to_highlight"],
-        )
-        show_list("Sections to improve", suggestions["sections_to_improve"])
-    with suggestion_columns[1]:
-        show_list(
-            "Keywords to consider",
-            suggestions["keywords_to_consider"],
-        )
-        show_list(
-            "Possible description improvements",
-            suggestions["description_rewrites"],
-        )
-
-
-def show_semantic_analysis(results):
-    """Display semantic similarity scores and their supporting resume sections."""
-    st.header("Semantic resume-to-job matching")
-    st.metric(
-        "Overall semantic similarity",
-        f"{results['overall_similarity_percent']:.1f}%",
-    )
-    st.caption(
-        "The overall score is the average of each job-description section's "
-        "best cosine similarity, shown on a ×100 scale. It is an estimated "
-        "text-similarity measure, not a job-fit probability. Scores can be "
-        "negative, and no fixed match threshold is used."
-    )
-
-    requirements = sorted(
-        results["requirements"],
-        key=lambda item: (
-            item["matches"][0]["cosine_similarity"]
-            if item["matches"]
-            else -1.0
-        ),
-    )
-    st.subheader("Job requirements and closest resume evidence")
-    st.caption(
-        "Sections are ordered from the weakest relative match upward. "
-        "Scores show cosine similarity ×100; negative or zero values mean "
-        "there is no positive cosine similarity."
-    )
-
-    for requirement in requirements:
-        matches = requirement["matches"]
-        if not matches:
-            with st.expander(requirement["requirement"]):
-                st.warning("No resume section was available to compare.")
-            continue
-
-        best_match = matches[0]
-        title = (
-            f"{requirement['requirement']} "
-            f"({best_match['similarity_percent']:.1f}%)"
-        )
-        with st.expander(title):
-            if best_match["cosine_similarity"] <= 0:
-                st.warning(
-                    "No positive cosine similarity was found for this section."
-                )
-            st.markdown("**Most relevant resume sections**")
-            for match in matches:
-                st.markdown(
-                    f"- **{match['similarity_percent']:.1f}%** — {match['text']}"
-                )
-
-    st.subheader("Resume relevance improvement prompts")
-    st.caption(
-        "Review the lower-scoring sections first. Add or clarify evidence only "
-        "when it is accurate and supported by your actual experience."
-    )
-    for requirement in requirements[:3]:
-        st.write(
-            "If you have relevant experience, consider describing it more "
-            f"explicitly in your resume: **{requirement['requirement']}**"
-        )
-
-
-st.set_page_config(
-    page_title="CareerMate AI — Resume Analysis",
-    page_icon="📄",
-    layout="wide",
+_RESULT_KEYS = (
+    "phase2_analysis",
+    "semantic_results",
+    "improvement_analysis",
+    "improvement_dashboard",
+    "rewritten_bullets",
+    "improvement_report_bytes",
 )
 
-st.title("CareerMate AI")
-st.subheader("Resume and Internship Job Description Analyzer")
-st.write(
-    "Upload a text-based resume PDF and paste an internship or job description. "
-    "CareerMate AI will extract the resume text and analyze both documents."
-)
-st.info(
-    "When you click Analyze Resume, Phase 2 sends resume text and the job "
-    "description to Groq. Phase 3 performs semantic matching locally after "
-    "the model is available. The app does not save either document."
-)
 
-uploaded_file = st.file_uploader(
-    "Choose a PDF resume",
-    accept_multiple_files=False,
-)
+def _initialize_session_state():
+    defaults = {
+        "active_page": "Dashboard",
+        "resume_text": None,
+        "resume_filename": None,
+        "resume_fingerprint": None,
+        "resume_upload_error": None,
+        "job_description": "",
+        "phase2_analysis": None,
+        "semantic_results": None,
+        "improvement_analysis": None,
+        "improvement_dashboard": None,
+        "rewritten_bullets": [],
+        "improvement_report_bytes": None,
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
 
-resume_text = None
-if uploaded_file is None:
-    st.info("Choose a PDF resume to begin.")
-else:
-    st.markdown(f"**Selected file:** {uploaded_file.name}")
-    upload_error = validate_upload(uploaded_file)
 
-    if upload_error:
-        st.error(upload_error)
-    else:
-        with st.spinner("Extracting text from the PDF..."):
-            resume_text, extraction_error = extract_pdf_text(
-                uploaded_file.getvalue()
+def _clear_results():
+    for key in _RESULT_KEYS:
+        st.session_state[key] = [] if key == "rewritten_bullets" else None
+
+
+def _handle_resume_upload(uploaded_file):
+    if uploaded_file is None:
+        return
+
+    pdf_bytes = uploaded_file.getvalue()
+    fingerprint = hashlib.sha256(pdf_bytes).hexdigest()
+    if fingerprint == st.session_state["resume_fingerprint"]:
+        return
+
+    _clear_results()
+    st.session_state["resume_fingerprint"] = fingerprint
+    st.session_state["resume_filename"] = uploaded_file.name
+    st.session_state["resume_text"] = None
+    st.session_state["resume_upload_error"] = validate_upload(uploaded_file)
+    if st.session_state["resume_upload_error"]:
+        return
+
+    with st.spinner("Extracting text from the PDF..."):
+        resume_text, extraction_error = extract_pdf_text(pdf_bytes)
+    st.session_state["resume_text"] = resume_text
+    st.session_state["resume_upload_error"] = extraction_error
+
+
+def _render_sidebar():
+    st.sidebar.markdown("## CareerMate AI")
+    st.sidebar.caption("Your evidence-based career workspace")
+    st.sidebar.radio(
+        "Navigate",
+        options=[
+            "Dashboard",
+            "Resume Analyzer",
+            "Semantic Matching",
+            "AI Resume Improvement",
+            "About CareerMate AI",
+        ],
+        key="active_page",
+    )
+    st.sidebar.divider()
+    st.sidebar.caption(
+        "Upload a resume and add a job description from Resume Analyzer."
+    )
+
+
+def _save_job_description():
+    job_description = st.session_state.get("job_description_widget", "")
+    if job_description != st.session_state["job_description"]:
+        _clear_results()
+        st.session_state["job_description"] = job_description
+
+
+def _navigate(page_name):
+    st.session_state["active_page"] = page_name
+    st.rerun()
+
+
+def _run_resume_analysis():
+    resume_text = st.session_state["resume_text"]
+    job_description = st.session_state["job_description"]
+    try:
+        with st.spinner("Groq is analyzing your resume and the job description..."):
+            st.session_state["phase2_analysis"] = analyze_resume_and_job(
+                resume_text,
+                job_description,
             )
-
-        if extraction_error:
-            resume_text = None
-            st.error(extraction_error)
-        else:
-            with st.expander("View extracted resume text", expanded=False):
-                st.text_area(
-                    "Extracted text",
-                    value=resume_text,
-                    height=300,
-                    label_visibility="collapsed",
-                )
-
-job_description = st.text_area(
-    "Internship or job description",
-    placeholder=(
-        "Paste the job title, required and preferred skills, responsibilities, "
-        "and experience requirements here."
-    ),
-    height=260,
-)
+    except AnalysisError as error:
+        st.error(str(error))
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        st.error(
+            "An unexpected error occurred while preparing the analysis. "
+            "Please try again."
+        )
 
 
 @st.cache_resource(show_spinner=False)
-def get_semantic_model():
+def _get_semantic_model():
     """Load the sentence-transformer model once for this Streamlit session."""
     return load_embedding_model()
 
 
-if st.button("Analyze Resume", type="primary"):
-    if not resume_text:
-        st.error("Upload a valid PDF that contains extractable resume text first.")
-    elif not job_description.strip():
-        st.error("Paste a job description before starting the analysis.")
-    else:
-        try:
-            with st.spinner(
-                "Groq is analyzing your resume and the job description..."
-            ):
-                analysis = analyze_resume_and_job(resume_text, job_description)
-            show_analysis(analysis)
-        except AnalysisError as error:
-            st.error(str(error))
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-            st.error(
-                "An unexpected error occurred while preparing the analysis. "
-                "Please try again."
+def _run_semantic_matching():
+    try:
+        with st.spinner(
+            "Loading the semantic model and matching job requirements locally..."
+        ):
+            st.session_state["semantic_results"] = analyze_semantic_match(
+                st.session_state["resume_text"],
+                st.session_state["job_description"],
+                model=_get_semantic_model(),
             )
+    except (OSError, RuntimeError, TypeError, ValueError):
+        st.error(
+            "Semantic matching could not be completed. Check the resume text, "
+            "job description, model download, and available memory."
+        )
 
-        try:
-            with st.spinner(
-                "Loading the semantic model and matching job requirements locally..."
-            ):
-                semantic_results = analyze_semantic_match(
-                    resume_text,
-                    job_description,
-                    model=get_semantic_model(),
+
+def _refresh_improvement_dashboard():
+    st.session_state["improvement_dashboard"] = build_improvement_dashboard(
+        st.session_state["resume_text"],
+        st.session_state["job_description"],
+        st.session_state["improvement_analysis"],
+        st.session_state["rewritten_bullets"],
+    )
+
+
+def _run_improvement_analysis():
+    try:
+        with st.spinner("Groq is reviewing your resume for improvements..."):
+            st.session_state["improvement_analysis"] = (
+                analyze_resume_improvements(
+                    st.session_state["resume_text"],
+                    st.session_state["job_description"],
                 )
-            show_semantic_analysis(semantic_results)
-        except (OSError, RuntimeError, TypeError, ValueError):
-            st.error(
-                "Semantic matching could not be completed. Check the resume "
-                "text, job description, model download, and available memory."
             )
+        st.session_state["rewritten_bullets"] = []
+        _refresh_improvement_dashboard()
+    except AnalysisError as error:
+        st.error(str(error))
+    except (TypeError, ValueError):
+        st.error(
+            "The improvement analysis could not be prepared. Please review "
+            "your inputs and try again."
+        )
+
+
+def _rewrite_bullet(original_bullet):
+    try:
+        with st.spinner("Preparing a careful, evidence-based rewrite..."):
+            rewritten = rewrite_resume_bullet(
+                original_bullet,
+                st.session_state["resume_text"],
+                st.session_state["job_description"],
+            )
+        rewrites = list(st.session_state["rewritten_bullets"])
+        for index, item in enumerate(rewrites):
+            if item["original_bullet"] == rewritten["original_bullet"]:
+                rewrites[index] = rewritten
+                break
+        else:
+            rewrites.append(rewritten)
+        st.session_state["rewritten_bullets"] = rewrites
+        _refresh_improvement_dashboard()
+    except AnalysisError as error:
+        st.error(str(error))
+    except (TypeError, ValueError):
+        st.error("The selected bullet could not be rewritten. Please try again.")
+
+
+def _prepare_improvement_report():
+    phase2_analysis = st.session_state["phase2_analysis"]
+    semantic_results = st.session_state["semantic_results"]
+    improvement_dashboard = st.session_state["improvement_dashboard"]
+    if not phase2_analysis or not semantic_results or not improvement_dashboard:
+        st.warning(
+            "Run Resume Analyzer, Semantic Matching, and the Improvement "
+            "Studio before preparing the complete report."
+        )
+        return
+
+    report_data = {
+        "resume_summary": phase2_analysis["resume"]["summary"],
+        "job_description_summary": phase2_analysis["job_description"]["summary"],
+        "semantic_results": semantic_results,
+        "improvement_dashboard": improvement_dashboard,
+    }
+    try:
+        st.session_state["improvement_report_bytes"] = (
+            generate_improvement_report(report_data)
+        )
+        st.success("Your report is ready to download.")
+    except (TypeError, ValueError):
+        st.error(
+            "The improvement report could not be generated from the current "
+            "analysis results. Please rerun the analysis steps."
+        )
+
+
+def main():
+    st.set_page_config(
+        page_title="CareerMate AI | Career Workspace",
+        page_icon="📄",
+        layout="wide",
+    )
+    _initialize_session_state()
+    apply_styles()
+    _render_sidebar()
+
+    page_name = st.session_state["active_page"]
+    if page_name == "Dashboard":
+        render_dashboard(_navigate)
+    elif page_name == "Resume Analyzer":
+        render_resume_analyzer(
+            st.session_state["resume_text"],
+            st.session_state["resume_filename"],
+            st.session_state["job_description"],
+            _handle_resume_upload,
+            _save_job_description,
+            _run_resume_analysis,
+        )
+    elif page_name == "Semantic Matching":
+        render_semantic_matching(
+            st.session_state["resume_text"],
+            st.session_state["job_description"],
+            _run_semantic_matching,
+        )
+    elif page_name == "AI Resume Improvement":
+        render_improvement_studio(
+            st.session_state["resume_text"],
+            st.session_state["job_description"],
+            _run_improvement_analysis,
+            _rewrite_bullet,
+            _prepare_improvement_report,
+        )
+    else:
+        render_about()
+
+
+if __name__ == "__main__":
+    main()

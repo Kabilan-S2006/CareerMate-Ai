@@ -48,6 +48,27 @@ Phase 2 continues to send the resume text and job description to Groq after you
 click **Analyze Resume**. Phase 3 uses those inputs locally for semantic
 matching.
 
+### Phase 4
+
+- Open **AI Resume Improvement** for evidence-grounded strengths, weak
+  sections, vague bullets, missing-information questions, and prioritized
+  recommendations.
+- Select an existing resume bullet and request a clearer, concise rewrite.
+  Compare the original and suggested wording before using it.
+- Separate job-description keywords supported by resume evidence from skills
+  that are not explicitly evidenced and may need verification or learning.
+- Review a personalized improvement checklist and download a formatted PDF
+  report with resume/job summaries, semantic matches, recommendations,
+  rewrites, and learning areas.
+- Generate the report in memory. It does not modify or overwrite the uploaded
+  resume.
+- Navigate between **Dashboard**, **Resume Analyzer**, **Semantic Matching**,
+  **AI Resume Improvement**, and **About CareerMate AI** from the sidebar.
+
+Phase 4 analysis and bullet rewrites use Groq only after you request them.
+Recommendations and rewrites are suggestions for your review; never add a
+skill, responsibility, result, or achievement that is not true for you.
+
 ## Project files
 
 ```text
@@ -57,26 +78,50 @@ CareerMate-AI/
 ├── README.md
 ├── .gitignore
 ├── .env
+├── .streamlit/
+│   └── config.toml
+├── ui/
+│   ├── __init__.py
+│   ├── pages.py
+│   └── styles.py
 ├── utils/
 │   ├── __init__.py
 │   ├── pdf_extractor.py
 │   ├── groq_analyzer.py
-│   └── semantic_matcher.py
+│   ├── semantic_matcher.py
+│   ├── resume_improver.py
+│   └── report_generator.py
 └── tests/
     ├── test_groq_analyzer.py
     ├── test_semantic_matcher.py
-    └── test_semantic_integration.py
+    ├── test_semantic_integration.py
+    ├── test_resume_improver.py
+    ├── test_report_generator.py
+    ├── test_navigation.py
+    └── test_all_phases_integration.py
 ```
 
-- `app.py` — Streamlit interface and application flow.
+- `app.py` — Streamlit application flow, session state, and navigation.
+- `ui/pages.py` — page layouts and result presentation.
+- `ui/styles.py` — shared light theme and visual styling.
 - `utils/pdf_extractor.py` — validates PDF uploads and extracts resume text.
 - `utils/groq_analyzer.py` — securely calls Groq and checks the AI response.
 - `utils/semantic_matcher.py` — cleans and chunks text, generates embeddings,
   builds a FAISS index, and searches for matching resume sections.
+- `utils/resume_improver.py` — validates improvement analysis, bullet rewrites,
+  ATS keyword recommendations, and dashboard data.
+- `utils/report_generator.py` — creates a paginated PDF improvement report in
+  memory with PyMuPDF.
 - `utils/__init__.py` — marks `utils` as a Python package.
 - `requirements.txt` — Python packages needed by the app.
 - `.env` — local Groq settings; never commit this file.
 - `.gitignore` — excludes `.env`, virtual environments, and generated files.
+- `tests/test_all_phases_integration.py` — offline end-to-end test from PDF
+  extraction through the Phase 4 PDF report.
+- `tests/test_navigation.py` — checks page navigation and job-description
+  persistence.
+- `tests/test_resume_improver.py` and `tests/test_report_generator.py` — offline
+  tests for improvement recommendations, rewrites, and PDF reports.
 - `tests/test_groq_analyzer.py` — offline tests for analysis validation and errors.
 - `tests/test_semantic_matcher.py` — offline tests for preprocessing,
   embeddings, FAISS search, scores, and invalid/empty input.
@@ -167,22 +212,29 @@ Open the local address printed in the terminal, usually
 
 ## First semantic-matching run
 
-The first time you click **Analyze Resume**, Sentence Transformers downloads
-`sentence-transformers/all-MiniLM-L6-v2` from Hugging Face. This requires an
-internet connection and may take a little while. The model is cached outside
-the project so later runs can reuse it; no model files or uploaded documents
-are added to the repository. The model runs on the CPU.
+The first time you click **Match Resume to Job** on the **Semantic Matching**
+page, Sentence Transformers downloads `sentence-transformers/all-MiniLM-L6-v2`
+from Hugging Face. This requires an internet connection and may take a little
+while. The model is cached outside the project so later runs can reuse it; no
+model files or uploaded documents are added to the repository. The model runs
+on the CPU.
 
 ## Analyze a resume
 
-1. Upload a text-based PDF resume (up to 20 MB).
-2. Check the filename and, if desired, expand **View extracted resume text**.
-3. Paste the internship/job description, including its title, skills,
-   responsibilities, and experience requirements.
-4. Click **Analyze Resume** and wait for the Groq analysis and local semantic
-   matching. The first run may download the model.
-5. Review the resume analysis, job requirements, matching resume sections,
-   semantic similarity scores, and suggestions.
+1. Open **Resume Analyzer**, upload a text-based PDF resume (up to 20 MB), and
+   paste the internship/job description.
+2. Expand **View extracted resume text** if you want to inspect the extracted
+   content.
+3. Click **Analyze Resume** to request Phase 2's Groq analysis.
+4. Open **Semantic Matching** and click **Match Resume to Job** to review
+   requirement-level evidence and similarity scores. The first run may
+   download the model.
+5. Open **AI Resume Improvement** and click **Analyze Resume Improvements**.
+   Review strengths, weak sections, priorities, and keyword recommendations.
+6. Select a resume bullet to request a rewrite, then compare the original and
+   suggested versions.
+7. After completing the Phase 2, Phase 3, and Phase 4 analyses, prepare and
+   download the improvement report from the Improvement Studio.
 
 Resume text and job descriptions are limited to 40,000 characters each. The app
 shows an error instead of silently truncating longer inputs. Scanned PDFs need
@@ -201,17 +253,18 @@ python -m unittest discover -s tests -v
 ```
 
 These tests do not require a Groq API key, download the embedding model, or send
-resume data to the network. The integration test uses an in-memory PDF and
-mocked Groq/model responses.
+resume data to the network. Integration tests use in-memory PDFs and mocked
+Groq/model responses, including the complete four-phase report flow.
 
 ## Manual end-to-end testing
 
 Use your own resume PDF and a sample internship description, then follow the
-five steps in **Analyze a resume**. Confirm that the summary and listed skills
-are supported by the resume, that job requirements are separated into required
-and preferred skills, and that matching/missing items and suggestions appear.
-Review the semantic sections from weakest relative similarity upward and check
-that each displayed resume excerpt actually supports the requirement.
+steps in **Analyze a resume**. Check that the summary and listed skills are
+supported by your resume, review the semantic evidence for each requirement,
+and verify that improvement suggestions and keyword categories are accurate.
+Try a bullet rewrite and inspect the before-and-after comparison. Generate the
+PDF report and confirm that it contains the expected results without changing
+the original PDF.
 Suggestions are prompts for truthful edits, not claims that you already have a
 missing skill or achievement.
 
