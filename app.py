@@ -13,6 +13,7 @@ from utils.pdf_extractor import (
     extract_pdf_text,
     validate_upload,
 )
+from utils.semantic_matcher import analyze_semantic_match, load_embedding_model
 
 
 def show_list(title, items):
@@ -112,6 +113,70 @@ def show_analysis(analysis):
         )
 
 
+def show_semantic_analysis(results):
+    """Display semantic similarity scores and their supporting resume sections."""
+    st.header("Semantic resume-to-job matching")
+    st.metric(
+        "Overall semantic similarity",
+        f"{results['overall_similarity_percent']:.1f}%",
+    )
+    st.caption(
+        "The overall score is the average of each job-description section's "
+        "best cosine similarity, shown on a ×100 scale. It is an estimated "
+        "text-similarity measure, not a job-fit probability. Scores can be "
+        "negative, and no fixed match threshold is used."
+    )
+
+    requirements = sorted(
+        results["requirements"],
+        key=lambda item: (
+            item["matches"][0]["cosine_similarity"]
+            if item["matches"]
+            else -1.0
+        ),
+    )
+    st.subheader("Job requirements and closest resume evidence")
+    st.caption(
+        "Sections are ordered from the weakest relative match upward. "
+        "Scores show cosine similarity ×100; negative or zero values mean "
+        "there is no positive cosine similarity."
+    )
+
+    for requirement in requirements:
+        matches = requirement["matches"]
+        if not matches:
+            with st.expander(requirement["requirement"]):
+                st.warning("No resume section was available to compare.")
+            continue
+
+        best_match = matches[0]
+        title = (
+            f"{requirement['requirement']} "
+            f"({best_match['similarity_percent']:.1f}%)"
+        )
+        with st.expander(title):
+            if best_match["cosine_similarity"] <= 0:
+                st.warning(
+                    "No positive cosine similarity was found for this section."
+                )
+            st.markdown("**Most relevant resume sections**")
+            for match in matches:
+                st.markdown(
+                    f"- **{match['similarity_percent']:.1f}%** — {match['text']}"
+                )
+
+    st.subheader("Resume relevance improvement prompts")
+    st.caption(
+        "Review the lower-scoring sections first. Add or clarify evidence only "
+        "when it is accurate and supported by your actual experience."
+    )
+    for requirement in requirements[:3]:
+        st.write(
+            "If you have relevant experience, consider describing it more "
+            f"explicitly in your resume: **{requirement['requirement']}**"
+        )
+
+
 st.set_page_config(
     page_title="CareerMate AI — Resume Analysis",
     page_icon="📄",
@@ -125,8 +190,9 @@ st.write(
     "CareerMate AI will extract the resume text and analyze both documents."
 )
 st.info(
-    "When you click Analyze Resume, the resume text and job description are "
-    "sent to Groq for processing. They are not saved by this app."
+    "When you click Analyze Resume, Phase 2 sends resume text and the job "
+    "description to Groq. Phase 3 performs semantic matching locally after "
+    "the model is available. The app does not save either document."
 )
 
 uploaded_file = st.file_uploader(
@@ -170,24 +236,45 @@ job_description = st.text_area(
     height=260,
 )
 
+
+@st.cache_resource(show_spinner=False)
+def get_semantic_model():
+    """Load the sentence-transformer model once for this Streamlit session."""
+    return load_embedding_model()
+
+
 if st.button("Analyze Resume", type="primary"):
-    try:
-        if not resume_text:
-            raise EmptyResumeError(
-                "Upload a valid PDF that contains extractable resume text first."
-            )
-        if not job_description.strip():
-            raise EmptyJobDescriptionError(
-                "Paste a job description before starting the analysis."
+    if not resume_text:
+        st.error("Upload a valid PDF that contains extractable resume text first.")
+    elif not job_description.strip():
+        st.error("Paste a job description before starting the analysis.")
+    else:
+        try:
+            with st.spinner(
+                "Groq is analyzing your resume and the job description..."
+            ):
+                analysis = analyze_resume_and_job(resume_text, job_description)
+            show_analysis(analysis)
+        except AnalysisError as error:
+            st.error(str(error))
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            st.error(
+                "An unexpected error occurred while preparing the analysis. "
+                "Please try again."
             )
 
-        with st.spinner("Groq is analyzing your resume and the job description..."):
-            analysis = analyze_resume_and_job(resume_text, job_description)
-        show_analysis(analysis)
-    except AnalysisError as error:
-        st.error(str(error))
-    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-        st.error(
-            "An unexpected error occurred while preparing the analysis. "
-            "Please try again."
-        )
+        try:
+            with st.spinner(
+                "Loading the semantic model and matching job requirements locally..."
+            ):
+                semantic_results = analyze_semantic_match(
+                    resume_text,
+                    job_description,
+                    model=get_semantic_model(),
+                )
+            show_semantic_analysis(semantic_results)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            st.error(
+                "Semantic matching could not be completed. Check the resume "
+                "text, job description, model download, and available memory."
+            )
