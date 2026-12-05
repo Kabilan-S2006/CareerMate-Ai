@@ -1,75 +1,117 @@
 # CareerMate AI
 
-CareerMate AI is a beginner-friendly Streamlit app for reviewing a resume
-against an internship or job description.
+## 1. Project overview
 
-## Features
+CareerMate AI is an AI-powered resume analysis and job-description matching
+platform. It helps candidates understand resume strengths, identify skills to
+address, improve resume content, and review relevant evidence for a role.
 
-### Phase 1
+## 2. Feature overview
 
-- Upload one resume PDF and see its filename.
-- Extract and preview text with PyMuPDF.
-- Show understandable errors for unsupported, invalid, empty, encrypted, and
-  scanned PDFs.
-- Limit PDF uploads to 20 MB.
+CareerMate AI is organized into five completed phases:
 
-### Phase 2
+### Phase 1 — Resume PDF Extraction
 
-- Analyze resume text and a pasted job description using the Groq API.
-- Summarize the resume and list its skills, education, projects, and experience.
-- Extract the job title, required and preferred skills, responsibilities, and
-  experience requirements.
-- Show matching and missing skills, relevant projects, unclear qualifications,
-  and practical resume suggestions.
-- Use structured JSON responses and validate their shape before displaying them.
-- Do not invent qualifications or show a match score. Skill overlap is not a
-  complete semantic match.
+- Upload a single PDF through Streamlit and extract its text locally with
+  PyMuPDF.
+- Validate the file type, PDF signature, size, encryption, and page content.
+- Show clear feedback for invalid, empty, password-protected, or unreadable
+  PDFs. Scanned/image-only documents are identified when no extractable text is
+  found; OCR is not included.
 
-The app sends the resume text and job description to Groq only after you click
-**Analyze Resume**. The app does not save either document.
+### Phase 2 — AI Resume Analysis
 
-### Phase 3
+- Request structured resume and job-description analysis through the Groq API.
+- Review a resume summary, extracted skills and experience, job requirements,
+  matched and missing qualifications, and practical improvement suggestions.
+- Validate the response before presenting it and show user-safe API,
+  connection, authentication, and rate-limit errors.
+- Groq is called when the user requests analysis; the resume PDF is not
+  uploaded to Groq as a file.
 
-- Clean and split resume text and job-description sections into sentence-aware
-  chunks without cutting a sentence to meet the preferred chunk size.
-- Generate local text embeddings with the
-  `sentence-transformers/all-MiniLM-L6-v2` model.
-- Use FAISS CPU to find the most similar resume sections for each
-  job-description section.
-- Show an overall semantic similarity score, ranked requirements, supporting
-  resume sections, and truthful prompts for improving relevance.
-- Explain scores as cosine similarity multiplied by 100, not as job-fit
-  probabilities. No fixed match threshold is used.
-- Run semantic matching locally. The model is downloaded from Hugging Face on
-  first use and cached outside the project; the resume and job description are
-  not sent to Hugging Face by this feature.
+### Phase 3 — Semantic Resume Matching
 
-Phase 2 continues to send the resume text and job description to Groq after you
-click **Analyze Resume**. Phase 3 uses those inputs locally for semantic
-matching.
+- Split resume and job-description text into sentence-aware chunks.
+- Generate local embeddings with Sentence Transformers and search resume
+  evidence with FAISS.
+- Review the closest resume passages for each job-description section.
+- Similarity is a text-comparison measure, **not a hiring probability or a
+  validated job-fit score**. The embedding model runs locally on CPU after it
+  has been downloaded.
 
-### Phase 4
+### Phase 4 — Resume Improvement Studio
 
-- Open **AI Resume Improvement** for evidence-grounded strengths, weak
-  sections, vague bullets, missing-information questions, and prioritized
-  recommendations.
-- Select an existing resume bullet and request a clearer, concise rewrite.
-  Compare the original and suggested wording before using it.
-- Separate job-description keywords supported by resume evidence from skills
-  that are not explicitly evidenced and may need verification or learning.
-- Review a personalized improvement checklist and download a formatted PDF
-  report with resume/job summaries, semantic matches, recommendations,
-  rewrites, and learning areas.
-- Generate the report in memory. It does not modify or overwrite the uploaded
-  resume.
-- Navigate between **Dashboard**, **Resume Analyzer**, **Semantic Matching**,
-  **AI Resume Improvement**, and **About CareerMate AI** from the sidebar.
+- Review AI-generated, resume-grounded strengths, weak sections, questions,
+  and prioritized improvement suggestions.
+- Select resume bullets for AI-assisted rewriting and compare original and
+  suggested wording before deciding whether to use it.
+- Separate ATS keywords supported by resume evidence from terms to verify or
+  learn, and review an improvement checklist.
+- Prepare and download a paginated PDF report. The report is generated in
+  memory and does not overwrite the uploaded resume.
+- Use the Streamlit dashboard and sidebar to navigate the project pages.
 
-Phase 4 analysis and bullet rewrites use Groq only after you request them.
-Recommendations and rewrites are suggestions for your review; never add a
-skill, responsibility, result, or achievement that is not true for you.
+### Phase 5 — Reliability and Validation
 
-## Project files
+- Handle Groq rate limits with bounded retries, respect retry guidance, and
+  return clear errors when waiting longer is necessary.
+- Reuse successful Groq results for unchanged inputs within the current
+  session to avoid duplicate calls.
+- Keep the job description available when navigating between pages.
+- Apply shared validation across analysis, matching, improvement, and report
+  generation. Empty or whitespace-only job descriptions are rejected.
+- Accept inputs up to **40,000 characters**; reject 40,001-character inputs
+  without silently truncating them.
+- Use Streamlit button callbacks for dashboard navigation to update the
+  existing sidebar page state safely.
+
+## 3. Screenshots
+
+Screenshots are not currently included in this repository. Replace these
+placeholders with genuine screenshots when available.
+
+- **Dashboard:** `[Screenshot placeholder — add a dashboard image here]`
+- **Resume Analyzer:** `[Screenshot placeholder — add an analyzer image here]`
+- **Semantic Matching:** `[Screenshot placeholder — add a matching image here]`
+- **Improvement Studio:** `[Screenshot placeholder — add a studio image here]`
+
+## 4. Technology stack
+
+| Technology | Use |
+| --- | --- |
+| Python | Application and analysis logic |
+| Streamlit 1.51.0 | User interface, navigation, and session state |
+| PyMuPDF 1.26.6 | Local PDF text extraction and in-memory PDF reports |
+| Groq Python SDK 1.7.0 | Requested AI analysis and resume-improvement operations |
+| python-dotenv 1.2.4 | Load local Groq configuration from `.env` |
+| Sentence Transformers 6.3.0 | Local text embeddings |
+| PyTorch 2.15.0 | Sentence Transformers runtime |
+| FAISS CPU 1.16.0 | Similarity search over resume embeddings |
+
+The default Groq model is `openai/gpt-oss-20b`. Set `GROQ_MODEL` to another
+model available to your Groq account if needed. Model availability and API
+pricing can change; consult [Groq's supported models](https://console.groq.com/docs/models).
+
+## 5. Project architecture
+
+1. **Streamlit entry point (`app.py`)** initializes session state, renders the
+   sidebar, routes between pages, and coordinates extraction and analysis.
+2. **UI (`ui/`)** contains the page layouts and shared visual styling.
+3. **Utilities (`utils/`)** implement PDF validation/extraction, Groq
+   communication and response validation, semantic matching, improvement
+   recommendations, and report generation.
+4. **External services and local processing:** Groq receives text when the
+   user explicitly requests AI analysis or improvement. Semantic embeddings
+   and FAISS matching run locally; the Sentence Transformers model is
+   downloaded from Hugging Face on first use and cached outside the project.
+5. **Tests (`tests/`)** exercise validation, navigation, analysis flows, and
+   PDF reporting using mocks and in-memory inputs.
+
+The app has no database or authentication system. Resume text, job-description
+text, and computed results are held in Streamlit session state while the
+session is active.
+
+## 6. Project structure
 
 ```text
 CareerMate-AI/
@@ -77,9 +119,12 @@ CareerMate-AI/
 ├── requirements.txt
 ├── README.md
 ├── .gitignore
-├── .env
 ├── .streamlit/
 │   └── config.toml
+├── .azure/
+│   ├── integration-plan.md
+│   ├── project-plan.md
+│   └── requirements.json
 ├── ui/
 │   ├── __init__.py
 │   ├── pages.py
@@ -92,189 +137,169 @@ CareerMate-AI/
 │   ├── resume_improver.py
 │   └── report_generator.py
 └── tests/
+    ├── test_all_phases_integration.py
     ├── test_groq_analyzer.py
-    ├── test_semantic_matcher.py
-    ├── test_semantic_integration.py
-    ├── test_resume_improver.py
-    ├── test_report_generator.py
     ├── test_navigation.py
-    └── test_all_phases_integration.py
+    ├── test_report_generator.py
+    ├── test_resume_improver.py
+    ├── test_semantic_integration.py
+    └── test_semantic_matcher.py
 ```
 
-- `app.py` — Streamlit application flow, session state, and navigation.
-- `ui/pages.py` — page layouts and result presentation.
-- `ui/styles.py` — shared light theme and visual styling.
-- `utils/pdf_extractor.py` — validates PDF uploads and extracts resume text.
-- `utils/groq_analyzer.py` — securely calls Groq and checks the AI response.
-- `utils/semantic_matcher.py` — cleans and chunks text, generates embeddings,
-  builds a FAISS index, and searches for matching resume sections.
-- `utils/resume_improver.py` — validates improvement analysis, bullet rewrites,
-  ATS keyword recommendations, and dashboard data.
-- `utils/report_generator.py` — creates a paginated PDF improvement report in
-  memory with PyMuPDF.
-- `utils/__init__.py` — marks `utils` as a Python package.
-- `requirements.txt` — Python packages needed by the app.
-- `.env` — local Groq settings; never commit this file.
-- `.gitignore` — excludes `.env`, virtual environments, and generated files.
-- `tests/test_all_phases_integration.py` — offline end-to-end test from PDF
-  extraction through the Phase 4 PDF report.
-- `tests/test_navigation.py` — checks page navigation and job-description
-  persistence.
-- `tests/test_resume_improver.py` and `tests/test_report_generator.py` — offline
-  tests for improvement recommendations, rewrites, and PDF reports.
-- `tests/test_groq_analyzer.py` — offline tests for analysis validation and errors.
-- `tests/test_semantic_matcher.py` — offline tests for preprocessing,
-  embeddings, FAISS search, scores, and invalid/empty input.
-- `tests/test_semantic_integration.py` — mocked integration test across PDF
-  extraction, Groq analysis, and semantic matching.
-- `.streamlit/config.toml` — keeps Streamlit's upload size limit aligned with
-  the 20 MB PDF limit.
+| Path | Responsibility |
+| --- | --- |
+| `app.py` | Application flow, session state, navigation, and operation handlers |
+| `ui/pages.py` | Dashboard, analyzer, matching, improvement, and About pages |
+| `ui/styles.py` | Shared Streamlit styling |
+| `utils/pdf_extractor.py` | PDF upload checks and local text extraction |
+| `utils/groq_analyzer.py` | Groq configuration, requests, retries, and analysis validation |
+| `utils/semantic_matcher.py` | Text cleaning/chunking, embeddings, FAISS search, and match evidence |
+| `utils/resume_improver.py` | Improvement analysis, bullet rewrites, and checklist data |
+| `utils/report_generator.py` | Report validation and in-memory PDF generation |
+| `tests/` | Offline unit, integration, and Streamlit AppTest coverage |
+| `.streamlit/config.toml` | Streamlit theme and upload-size configuration |
 
-## Technology
+Create `.env` locally as described below; it is ignored by Git and is not
+included in the project tree.
 
-- Python
-- Streamlit
-- PyMuPDF
-- Groq Python SDK
-- python-dotenv
-- Sentence Transformers and PyTorch (CPU)
-- FAISS CPU
+## 7. Installation on Windows and PowerShell
 
-The default model is `openai/gpt-oss-20b`. Change `GROQ_MODEL` in `.env` to
-configure a different model available to your Groq account. Groq's current
-model list and prices can change; check
-[Groq's supported models](https://console.groq.com/docs/models). API usage may
-cost money; this model is not guaranteed to be free.
+Open PowerShell in the project folder. If needed, change to your local checkout
+directory first:
 
-## Installation on Windows
+```powershell
+Set-Location C:\path\to\CareerMate-AI
+```
 
-Open the project folder in VS Code. In **Terminal → New Terminal**, run:
+## 8. Virtual environment setup
+
+Create and activate a project-local virtual environment:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
-python -m pip install -r requirements.txt
 ```
 
-The commands above use CPU-only PyTorch. FAISS is installed as `faiss-cpu`;
-the published `faiss-cpu==1.16.0` wheel supports 64-bit Windows and Python
-3.13. GPU FAISS is not required for this app. If you already have PyTorch
-installed, keep the CPU-only build for this lightweight local workflow.
-
-If PowerShell prevents environment activation, you can allow scripts for the
-current terminal with:
+If PowerShell blocks activation scripts in the current terminal, allow them
+for this process only, then activate the environment:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\Activate.ps1
 ```
 
-Or run Python commands using `.venv\Scripts\python.exe` without activating the
-environment.
+## 9. Install dependencies
 
-If you install packages without activating `.venv`, use the project interpreter
-and preserve the same CPU-only installation order:
+With the virtual environment active and the terminal at the project root,
+install the packages pinned in the actual `requirements.txt`:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+If you do not want to activate the environment, invoke its Python executable
+directly:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-## Configure the Groq API key
+## 10. Groq API key setup
 
 1. Create an API key in your Groq account.
-2. Open the `.env` file in the project folder.
-3. Set the values without quotes:
+2. Create or edit a `.env` file in the project root.
+3. Add your own key and, optionally, choose a model:
 
-   ```text
-   GROQ_API_KEY=put_your_key_here
+   ```dotenv
+   GROQ_API_KEY=replace_with_your_own_key
    GROQ_MODEL=openai/gpt-oss-20b
    ```
 
-4. Save the file and restart Streamlit if it was already running.
+`GROQ_MODEL` is optional; the application uses `openai/gpt-oss-20b` by default.
+Restart the app after changing environment settings.
 
-Never paste your real API key into source code, screenshots, chat, logs, or a
-GitHub commit. `.gitignore` excludes `.env` and `.env.*`; verify that the file
-is not staged before publishing. If a key is exposed, revoke it in Groq and
-create a new one. Do not share your key with Copilot.
+## 11. Run the Streamlit application
 
-## Run the application
-
-With `.venv` active, run:
+With the virtual environment active and the terminal at the project root:
 
 ```powershell
 streamlit run app.py
 ```
 
-Open the local address printed in the terminal, usually
-`http://localhost:8501`.
+Open the local URL printed by Streamlit, usually `http://localhost:8501`.
 
-## First semantic-matching run
+The first semantic-matching request downloads
+`sentence-transformers/all-MiniLM-L6-v2` from Hugging Face. An internet
+connection is required for this first download. The model runs locally on CPU
+and is cached outside the project for later use.
 
-The first time you click **Match Resume to Job** on the **Semantic Matching**
-page, Sentence Transformers downloads `sentence-transformers/all-MiniLM-L6-v2`
-from Hugging Face. This requires an internet connection and may take a little
-while. The model is cached outside the project so later runs can reuse it; no
-model files or uploaded documents are added to the repository. The model runs
-on the CPU.
+## 12. Run the automated offline test suite
 
-## Analyze a resume
-
-1. Open **Resume Analyzer**, upload a text-based PDF resume (up to 20 MB), and
-   paste the internship/job description.
-2. Expand **View extracted resume text** if you want to inspect the extracted
-   content.
-3. Click **Analyze Resume** to request Phase 2's Groq analysis.
-4. Open **Semantic Matching** and click **Match Resume to Job** to review
-   requirement-level evidence and similarity scores. The first run may
-   download the model.
-5. Open **AI Resume Improvement** and click **Analyze Resume Improvements**.
-   Review strengths, weak sections, priorities, and keyword recommendations.
-6. Select a resume bullet to request a rewrite, then compare the original and
-   suggested versions.
-7. After completing the Phase 2, Phase 3, and Phase 4 analyses, prepare and
-   download the improvement report from the Improvement Studio.
-
-Resume text and job descriptions are limited to 40,000 characters each. The app
-shows an error instead of silently truncating longer inputs. Scanned PDFs need
-OCR before their text can be analyzed; OCR is not included in this phase.
-Semantic similarity scores are cosine similarity values shown on a ×100 scale.
-They can be negative and are not probabilities of getting a job or validated
-job-fit scores. Requirements are ranked relative to each other; the app does
-not apply a fixed cutoff for declaring a match.
-
-## Test without using the Groq API
-
-Run the offline tests from the project folder:
+From the project root, run:
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-These tests do not require a Groq API key, download the embedding model, or send
-resume data to the network. Integration tests use in-memory PDFs and mocked
-Groq/model responses, including the complete four-phase report flow.
+Alternatively, call the virtual-environment interpreter directly:
 
-## Manual end-to-end testing
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
 
-Use your own resume PDF and a sample internship description, then follow the
-steps in **Analyze a resume**. Check that the summary and listed skills are
-supported by your resume, review the semantic evidence for each requirement,
-and verify that improvement suggestions and keyword categories are accurate.
-Try a bullet rewrite and inspect the before-and-after comparison. Generate the
-PDF report and confirm that it contains the expected results without changing
-the original PDF.
-Suggestions are prompts for truthful edits, not claims that you already have a
-missing skill or achievement.
+The suite uses mocked Groq/model responses and in-memory test inputs; it is
+intended to run without making live Groq API calls or requiring a Groq API key.
 
-To check input and API errors, try a scanned PDF, leave the job description
-blank, temporarily clear the key in `.env`, and restore the correct key after
-the test. A deliberately invalid key and a rate-limited account should show
-safe messages without printing the key. An offline test run can verify local
-validation; testing Groq's live rate-limit response requires an API request.
+## 13. Input validation and limitations
 
-## Scope
+- **PDFs:** Upload one `.pdf` file at a time, up to 20 MB. Invalid files,
+  empty files, encrypted PDFs, PDFs with no pages, and PDFs with no readable
+  text are reported. Scanned/image-only PDFs need OCR before use; OCR is not
+  implemented.
+- **Text lengths:** Resume text and job descriptions are limited to 40,000
+  characters. The exact limit is accepted; one character over is rejected.
+  Blank and whitespace-only job descriptions are rejected across the
+  analysis-related modules.
+- **Semantic scores:** Scores are cosine similarity values multiplied by 100.
+  They can be negative and are not probabilities, hiring predictions, or
+  validated job-fit scores. Results show relative evidence; there is no fixed
+  cutoff that guarantees a match.
+- **Groq:** AI analysis and improvement features require a valid API key,
+  internet access, and an available model. Provider limits, model availability,
+  and pricing are outside the application's control.
+- **Session storage:** No database or permanent candidate-data store is
+  implemented. State is maintained in the active Streamlit session.
+- **Reports:** PDF report inputs are validated before generation. Reports are
+  created in memory and do not edit the source resume.
 
-This project does not include Gemini, interview question generation,
-multiple-job comparison, authentication, database storage, or cloud deployment.
+## 14. Security notes
+
+- Keep the API key in the local `.env` file. Never commit `.env`, paste the
+  key into source code, or include it in screenshots or logs.
+- `.gitignore` excludes `.env` and `.env.*`; verify that secrets are not staged
+  before pushing changes.
+- Resume and job-description text are sent to Groq only for features the user
+  explicitly requests. Semantic matching itself runs locally after model
+  download.
+- Review all AI-generated analysis and suggested edits. Do not use a rewrite
+  that adds unsupported experience, skills, numbers, or achievements.
+- If an API key is exposed, revoke it with Groq and create a replacement.
+
+## 15. Future improvements
+
+These are possible next steps, not features currently included:
+
+- Add OCR support for scanned and image-only PDFs.
+- Add genuine application screenshots and a short usage walkthrough.
+- Expand accessibility, multilingual, and real-world document testing.
+- Explore optional authentication, persistent storage, or a hosted deployment
+  if the project scope later requires them.
+
+## 16. Author
+
+**Kabilan S2006**
+
+- [GitHub profile](https://github.com/Kabilan-S2006)
+- [CareerMate AI repository](https://github.com/Kabilan-S2006/CareerMate-Ai)
