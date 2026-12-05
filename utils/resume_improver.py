@@ -4,12 +4,12 @@ import json
 import re
 
 from utils.groq_analyzer import (
-    EmptyJobDescriptionError,
     EmptyResumeError,
     InputTooLongError,
     InvalidAIResponseError,
     MAX_INPUT_CHARS,
     request_groq_completion,
+    validate_job_description,
 )
 
 
@@ -265,14 +265,11 @@ def analyze_resume_improvements(resume_text, job_description):
         raise EmptyResumeError(
             "No resume text is available. Upload a text-based PDF first."
         )
-    if not isinstance(job_description, str) or not job_description.strip():
-        raise EmptyJobDescriptionError(
-            "Paste a job description before starting the improvement analysis."
-        )
-    if len(resume_text) > MAX_INPUT_CHARS or len(job_description) > MAX_INPUT_CHARS:
+    validate_job_description(job_description)
+    if len(resume_text) > MAX_INPUT_CHARS:
         raise InputTooLongError(
-            f"Resume text and job descriptions must each be {MAX_INPUT_CHARS:,} "
-            "characters or shorter. Please shorten the text and try again."
+            f"Resume text must be {MAX_INPUT_CHARS:,} characters or shorter. "
+            "Please shorten the text and try again."
         )
 
     source_text = json.dumps(
@@ -322,6 +319,7 @@ def analyze_resume_improvements(resume_text, job_description):
 
 def recommend_ats_keywords(resume_text, job_description, improvement_analysis):
     """Return grounded keyword categories from an existing AI analysis."""
+    validate_job_description(job_description)
     validated_analysis = _validate_improvement_analysis(
         improvement_analysis,
         resume_text,
@@ -346,10 +344,7 @@ def build_improvement_dashboard(
         raise EmptyResumeError(
             "No resume text is available. Upload a text-based PDF first."
         )
-    if not isinstance(job_description, str) or not job_description.strip():
-        raise EmptyJobDescriptionError(
-            "Paste a job description before building the improvement dashboard."
-        )
+    validate_job_description(job_description)
 
     analysis = _validate_improvement_analysis(
         improvement_analysis,
@@ -459,14 +454,11 @@ def rewrite_resume_bullet(original_bullet, resume_text, job_description):
         raise EmptyResumeError(
             "No resume text is available. Upload a text-based PDF first."
         )
-    if not isinstance(job_description, str) or not job_description.strip():
-        raise EmptyJobDescriptionError(
-            "Paste a job description before rewriting a resume bullet."
-        )
-    if len(resume_text) > MAX_INPUT_CHARS or len(job_description) > MAX_INPUT_CHARS:
+    validate_job_description(job_description)
+    if len(resume_text) > MAX_INPUT_CHARS:
         raise InputTooLongError(
-            f"Resume text and job descriptions must each be {MAX_INPUT_CHARS:,} "
-            "characters or shorter. Please shorten the text and try again."
+            f"Resume text must be {MAX_INPUT_CHARS:,} characters or shorter. "
+            "Please shorten the text and try again."
         )
     if _normalized_text(original_bullet) not in _normalized_text(resume_text):
         raise ValueError(

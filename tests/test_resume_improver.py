@@ -131,8 +131,48 @@ class ResumeImproverTests(unittest.TestCase):
         with patch("utils.resume_improver.request_groq_completion") as request:
             with self.assertRaises(EmptyResumeError):
                 analyze_resume_improvements("", "Job description.")
-            with self.assertRaises(EmptyJobDescriptionError):
-                analyze_resume_improvements("Resume text.", " ")
+            for job_description in ("", " \t\r\n "):
+                with self.subTest(job_description=repr(job_description)):
+                    with self.assertRaises(EmptyJobDescriptionError):
+                        analyze_resume_improvements(
+                            "Resume text.",
+                            job_description,
+                        )
+
+        request.assert_not_called()
+
+    def test_improvement_analysis_accepts_short_and_exact_limit_descriptions(self):
+        resume_text = "Built an inventory application in C++."
+        job_descriptions = ("Intern", "J" * MAX_INPUT_CHARS)
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+        response = create_response(response_data)
+
+        with patch(
+            "utils.resume_improver.request_groq_completion",
+            return_value=response,
+        ) as request:
+            for job_description in job_descriptions:
+                with self.subTest(length=len(job_description)):
+                    analyze_resume_improvements(resume_text, job_description)
+                    submitted = json.loads(
+                        request.call_args.kwargs["messages"][1]["content"]
+                    )
+                    self.assertEqual(
+                        submitted["job_description"],
+                        job_description,
+                    )
+
+        self.assertEqual(request.call_count, len(job_descriptions))
+
+    def test_improvement_analysis_rejects_job_description_over_limit(self):
+        with patch("utils.resume_improver.request_groq_completion") as request:
+            with self.assertRaises(InputTooLongError):
+                analyze_resume_improvements(
+                    "Resume text.",
+                    "J" * (MAX_INPUT_CHARS + 1),
+                )
 
         request.assert_not_called()
 
@@ -287,6 +327,172 @@ class ResumeImproverTests(unittest.TestCase):
                     "Develop inventory management software.",
                     create_valid_improvement(),
                 )
+
+    def test_dashboard_accepts_description_at_limit(self):
+        resume_text = "Built an inventory application in C++."
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+
+        dashboard = build_improvement_dashboard(
+            resume_text,
+            "J" * MAX_INPUT_CHARS,
+            response_data,
+        )
+
+        self.assertIn("checklist", dashboard)
+
+    def test_dashboard_accepts_short_description(self):
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+
+        dashboard = build_improvement_dashboard(
+            "Built an inventory application in C++.",
+            "Intern",
+            response_data,
+        )
+
+        self.assertIn("checklist", dashboard)
+
+    def test_dashboard_rejects_empty_job_description(self):
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+
+        for job_description in ("", " \t\r\n "):
+            with self.subTest(job_description=repr(job_description)):
+                with self.assertRaises(EmptyJobDescriptionError):
+                    build_improvement_dashboard(
+                        "Built an inventory application in C++.",
+                        job_description,
+                        response_data,
+                    )
+
+    def test_dashboard_rejects_description_over_limit(self):
+        resume_text = "Built an inventory application in C++."
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+
+        with self.assertRaises(InputTooLongError):
+            build_improvement_dashboard(
+                resume_text,
+                "J" * (MAX_INPUT_CHARS + 1),
+                response_data,
+            )
+
+    def test_ats_recommendations_accept_description_at_limit(self):
+        resume_text = "Built an inventory application in C++."
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+
+        recommendations = recommend_ats_keywords(
+            resume_text,
+            "J" * MAX_INPUT_CHARS,
+            response_data,
+        )
+
+        self.assertEqual(recommendations["supported_keywords"], [])
+        self.assertEqual(recommendations["skills_to_verify_or_learn"], [])
+
+    def test_ats_recommendations_accept_short_description(self):
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+
+        recommendations = recommend_ats_keywords(
+            "Built an inventory application in C++.",
+            "Intern",
+            response_data,
+        )
+
+        self.assertEqual(recommendations["supported_keywords"], [])
+
+    def test_ats_recommendations_reject_empty_job_description(self):
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+
+        for job_description in ("", " \t\r\n "):
+            with self.subTest(job_description=repr(job_description)):
+                with self.assertRaises(EmptyJobDescriptionError):
+                    recommend_ats_keywords(
+                        "Built an inventory application in C++.",
+                        job_description,
+                        response_data,
+                    )
+
+    def test_ats_recommendations_reject_description_over_limit(self):
+        resume_text = "Built an inventory application in C++."
+        response_data = create_valid_improvement()
+        response_data["supported_keywords"] = []
+        response_data["skills_to_verify_or_learn"] = []
+
+        with self.assertRaises(InputTooLongError):
+            recommend_ats_keywords(
+                resume_text,
+                "J" * (MAX_INPUT_CHARS + 1),
+                response_data,
+            )
+
+    def test_bullet_rewrite_accepts_short_and_exact_limit_descriptions(self):
+        resume_text = "Built an inventory application in C++."
+        rewrite = create_response(
+            {
+                "rewritten_bullet": (
+                    "Developed an inventory application in C++."
+                ),
+                "unsupported_claims": [],
+            }
+        )
+        job_descriptions = ("Intern", "J" * MAX_INPUT_CHARS)
+
+        with patch(
+            "utils.resume_improver.request_groq_completion",
+            return_value=rewrite,
+        ) as request:
+            for job_description in job_descriptions:
+                with self.subTest(length=len(job_description)):
+                    rewrite_resume_bullet(
+                        resume_text,
+                        resume_text,
+                        job_description,
+                    )
+                    submitted = json.loads(
+                        request.call_args.kwargs["messages"][1]["content"]
+                    )
+                    self.assertEqual(
+                        submitted["job_description"],
+                        job_description,
+                    )
+
+        self.assertEqual(request.call_count, len(job_descriptions))
+
+    def test_bullet_rewrite_rejects_job_description_over_limit(self):
+        with patch("utils.resume_improver.request_groq_completion") as request:
+            with self.assertRaises(InputTooLongError):
+                rewrite_resume_bullet(
+                    "Built an inventory application in C++.",
+                    "Built an inventory application in C++.",
+                    "J" * (MAX_INPUT_CHARS + 1),
+                )
+
+        request.assert_not_called()
+
+    def test_bullet_rewrite_rejects_empty_job_description(self):
+        with patch("utils.resume_improver.request_groq_completion") as request:
+            for job_description in ("", " \t\r\n "):
+                with self.subTest(job_description=repr(job_description)):
+                    with self.assertRaises(EmptyJobDescriptionError):
+                        rewrite_resume_bullet(
+                            "Built an inventory application in C++.",
+                            "Built an inventory application in C++.",
+                            job_description,
+                        )
+
+        request.assert_not_called()
 
 
     def test_existing_groq_rate_limit_error_is_preserved(self):

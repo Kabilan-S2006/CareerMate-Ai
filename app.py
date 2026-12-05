@@ -1,6 +1,7 @@
 """CareerMate AI: resume analysis, semantic matching, and improvement tools."""
 
 import hashlib
+import json
 
 import streamlit as st
 
@@ -12,7 +13,11 @@ from ui.pages import (
     render_semantic_matching,
 )
 from ui.styles import apply_styles
-from utils.groq_analyzer import AnalysisError, analyze_resume_and_job
+from utils.groq_analyzer import (
+    AnalysisError,
+    analyze_resume_and_job,
+    get_configured_model,
+)
 from utils.pdf_extractor import extract_pdf_text, validate_upload
 from utils.report_generator import generate_improvement_report
 from utils.resume_improver import (
@@ -30,6 +35,8 @@ _RESULT_KEYS = (
     "improvement_dashboard",
     "rewritten_bullets",
     "improvement_report_bytes",
+    "phase2_analysis_input_key",
+    "improvement_analysis_input_key",
 )
 
 
@@ -42,8 +49,10 @@ def _initialize_session_state():
         "resume_upload_error": None,
         "job_description": "",
         "phase2_analysis": None,
+        "phase2_analysis_input_key": None,
         "semantic_results": None,
         "improvement_analysis": None,
+        "improvement_analysis_input_key": None,
         "improvement_dashboard": None,
         "rewritten_bullets": [],
         "improvement_report_bytes": None,
@@ -110,18 +119,48 @@ def _save_job_description():
 
 def _navigate(page_name):
     st.session_state["active_page"] = page_name
-    st.rerun()
+
+
+def _groq_result_key(operation, resume_text, job_description, extra=None):
+    """Create a session-local lookup key without retaining source text in it."""
+    payload = json.dumps(
+        [
+            operation,
+            get_configured_model(),
+            resume_text,
+            job_description,
+            extra,
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _run_resume_analysis():
     resume_text = st.session_state["resume_text"]
     job_description = st.session_state["job_description"]
+    input_key = _groq_result_key(
+        "phase2",
+        resume_text,
+        job_description,
+    )
+    if (
+        st.session_state["phase2_analysis"] is not None
+        and st.session_state["phase2_analysis_input_key"] == input_key
+    ):
+        return
+
+    st.session_state["phase2_analysis"] = None
+    st.session_state["phase2_analysis_input_key"] = None
     try:
         with st.spinner("Groq is analyzing your resume and the job description..."):
-            st.session_state["phase2_analysis"] = analyze_resume_and_job(
+            analysis = analyze_resume_and_job(
                 resume_text,
                 job_description,
             )
+        st.session_state["phase2_analysis"] = analysis
+        st.session_state["phase2_analysis_input_key"] = input_key
     except AnalysisError as error:
         st.error(str(error))
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
@@ -164,14 +203,29 @@ def _refresh_improvement_dashboard():
 
 
 def _run_improvement_analysis():
+    input_key = _groq_result_key(
+        "phase4_analysis",
+        st.session_state["resume_text"],
+        st.session_state["job_description"],
+    )
+    if (
+        st.session_state["improvement_analysis"] is not None
+        and st.session_state["improvement_analysis_input_key"] == input_key
+    ):
+        return
+
+    st.session_state["improvement_analysis"] = None
+    st.session_state["improvement_analysis_input_key"] = None
+    st.session_state["improvement_dashboard"] = None
+    st.session_state["rewritten_bullets"] = []
     try:
         with st.spinner("Groq is reviewing your resume for improvements..."):
-            st.session_state["improvement_analysis"] = (
-                analyze_resume_improvements(
-                    st.session_state["resume_text"],
-                    st.session_state["job_description"],
-                )
+            analysis = analyze_resume_improvements(
+                st.session_state["resume_text"],
+                st.session_state["job_description"],
             )
+        st.session_state["improvement_analysis"] = analysis
+        st.session_state["improvement_analysis_input_key"] = input_key
         st.session_state["rewritten_bullets"] = []
         _refresh_improvement_dashboard()
     except AnalysisError as error:
@@ -184,6 +238,18 @@ def _run_improvement_analysis():
 
 
 def _rewrite_bullet(original_bullet):
+    input_key = _groq_result_key(
+        "bullet_rewrite",
+        st.session_state["resume_text"],
+        st.session_state["job_description"],
+        extra=original_bullet,
+    )
+    if any(
+        item.get("_cache_key") == input_key
+        for item in st.session_state["rewritten_bullets"]
+    ):
+        return
+
     try:
         with st.spinner("Preparing a careful, evidence-based rewrite..."):
             rewritten = rewrite_resume_bullet(
@@ -191,6 +257,7 @@ def _rewrite_bullet(original_bullet):
                 st.session_state["resume_text"],
                 st.session_state["job_description"],
             )
+        rewritten["_cache_key"] = input_key
         rewrites = list(st.session_state["rewritten_bullets"])
         for index, item in enumerate(rewrites):
             if item["original_bullet"] == rewritten["original_bullet"]:
@@ -219,6 +286,7 @@ def _prepare_improvement_report():
 
     report_data = {
         "resume_summary": phase2_analysis["resume"]["summary"],
+        "job_description": st.session_state["job_description"],
         "job_description_summary": phase2_analysis["job_description"]["summary"],
         "semantic_results": semantic_results,
         "improvement_dashboard": improvement_dashboard,

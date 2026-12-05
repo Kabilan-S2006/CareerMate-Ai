@@ -1,7 +1,12 @@
 """Groq-powered resume and job description analysis."""
 
 import json
+import math
 import os
+import re
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 from dotenv import load_dotenv
 from groq import (
@@ -15,6 +20,21 @@ from groq import (
 
 DEFAULT_MODEL = "openai/gpt-oss-20b"
 MAX_INPUT_CHARS = 40000
+MAX_RATE_LIMIT_RETRIES = 2
+MAX_RETRY_WAIT_SECONDS = 30
+_RETRY_DELAY_SECONDS = 1
+
+_RETRY_DELAY_PATTERN = re.compile(
+    r"(?:try again|retry)(?:\s+in|\s+after)\s*"
+    r"(\d+(?:\.\d+)?)\s*(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m)\b",
+    re.IGNORECASE,
+)
+_DURATION_PATTERN = re.compile(
+    r"(?:(\d+(?:\.\d+)?)h)?"
+    r"(?:(\d+(?:\.\d+)?)m)?"
+    r"(?:(\d+(?:\.\d+)?)s)?",
+    re.IGNORECASE,
+)
 
 ANALYSIS_SCHEMA = {
     "name": "career_mate_analysis",
@@ -210,7 +230,11 @@ class InvalidAPIKeyError(AnalysisError):
 
 
 class RateLimitErrorForUser(AnalysisError):
-    """Raised when the Groq account has reached its request limit."""
+    """Raised when a Groq rate limit prevents the request from completing."""
+
+
+class QuotaExhaustedError(AnalysisError):
+    """Raised when Groq reports an exhausted account quota."""
 
 
 class GroqConnectionErrorForUser(AnalysisError):
@@ -229,12 +253,178 @@ class EmptyResumeError(AnalysisError):
     """Raised when there is no extractable resume text to analyze."""
 
 
-class EmptyJobDescriptionError(AnalysisError):
+class EmptyJobDescriptionError(AnalysisError, ValueError):
     """Raised when the job description is blank."""
 
 
-class InputTooLongError(AnalysisError):
+class InputTooLongError(AnalysisError, ValueError):
     """Raised when an input exceeds the safe analysis size."""
+
+
+def validate_job_description(job_description):
+    """Validate pasted job-description text using the shared input limit."""
+    if not isinstance(job_description, str) or not job_description.strip():
+        raise EmptyJobDescriptionError(
+            "Paste a job description before starting the analysis."
+        )
+    if len(job_description) > MAX_INPUT_CHARS:
+        raise InputTooLongError(
+            f"Job descriptions must be {MAX_INPUT_CHARS:,} characters or shorter. "
+            "Please shorten the text and try again."
+        )
+    return job_description
+
+
+def get_configured_model():
+    """Return the configured model without exposing or requiring the API key."""
+    load_dotenv()
+    return os.getenv("GROQ_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+
+
+def _rate_limit_details(error):
+    """Read only structured error metadata needed for safe classification."""
+    body = getattr(error, "body", None)
+    if not isinstance(body, dict):
+        body = {}
+
+    details = body.get("error")
+    if not isinstance(details, dict):
+        details = body
+
+    code = details.get("code") or details.get("type") or ""
+    message = details.get("message") or body.get("message") or ""
+    return (
+        code.casefold() if isinstance(code, str) else "",
+        message.casefold() if isinstance(message, str) else "",
+    )
+
+
+def _is_quota_exhausted(error):
+    code, message = _rate_limit_details(error)
+    quota_codes = {
+        "billing_hard_limit_reached",
+        "daily_limit_exceeded",
+        "daily_quota_exceeded",
+        "insufficient_quota",
+        "monthly_limit_exceeded",
+        "quota_exceeded",
+    }
+    if code in quota_codes:
+        return True
+
+    quota_phrases = (
+        "account quota",
+        "billing hard limit",
+        "daily limit",
+        "daily quota",
+        "exceeded your current quota",
+        "insufficient quota",
+        "monthly limit",
+        "monthly quota",
+        "out of credits",
+        "quota has been exhausted",
+        "quota exceeded",
+    )
+    return any(phrase in message for phrase in quota_phrases) or bool(
+        re.search(r"\b(?:requests?|tokens?)\s+per\s+day\b", message)
+    )
+
+
+def _parse_duration_seconds(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        delay = float(value)
+    except (TypeError, ValueError):
+        if not isinstance(value, str):
+            return None
+        match = _DURATION_PATTERN.fullmatch(value.strip())
+        if not match or not any(match.groups()):
+            return None
+        hours, minutes, seconds = (
+            float(part) if part is not None else 0
+            for part in match.groups()
+        )
+        delay = hours * 3600 + minutes * 60 + seconds
+    if math.isfinite(delay) and delay > 0:
+        return delay
+    return None
+
+
+def _retry_after_seconds(error):
+    """Extract a bounded-delay hint from Groq headers or structured metadata."""
+    response = getattr(error, "response", None)
+    headers = getattr(response, "headers", {})
+    if not hasattr(headers, "get"):
+        headers = {}
+
+    retry_after_ms = headers.get("retry-after-ms")
+    delay = _parse_duration_seconds(retry_after_ms)
+    if delay is not None:
+        return delay / 1000
+
+    retry_after = headers.get("retry-after")
+    if retry_after is not None:
+        delay = _parse_duration_seconds(retry_after)
+        if delay is None:
+            try:
+                retry_time = parsedate_to_datetime(retry_after)
+                if retry_time.tzinfo is None:
+                    retry_time = retry_time.replace(tzinfo=timezone.utc)
+                delay = (retry_time - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                delay = None
+        if delay is not None and math.isfinite(delay) and delay > 0:
+            return delay
+
+    reset_delays = [
+        _parse_duration_seconds(headers.get(header_name))
+        for header_name in (
+            "x-ratelimit-reset-requests",
+            "x-ratelimit-reset-tokens",
+        )
+    ]
+    reset_delays = [delay for delay in reset_delays if delay is not None]
+    if reset_delays:
+        return max(reset_delays)
+
+    _, message = _rate_limit_details(error)
+    match = _RETRY_DELAY_PATTERN.search(message)
+    if match:
+        delay = float(match.group(1))
+        unit = match.group(2).casefold()
+        if unit.startswith("m") and unit not in {"ms", "millisecond", "milliseconds"}:
+            delay *= 60
+        elif unit in {"ms", "millisecond", "milliseconds"}:
+            delay /= 1000
+        if math.isfinite(delay) and delay > 0:
+            return delay
+
+    body = getattr(error, "body", None)
+    if isinstance(body, dict):
+        details = body.get("error")
+        if not isinstance(details, dict):
+            details = body
+        for field in ("retry_after_ms", "retry_after_seconds", "retry_after"):
+            value = details.get(field)
+            if value is None:
+                continue
+            delay = _parse_duration_seconds(value)
+            if delay is None:
+                continue
+            if field == "retry_after_ms":
+                delay /= 1000
+            return delay
+
+    return None
+
+
+def _quota_exhausted_message():
+    return (
+        "Groq reports that an account usage quota may be exhausted. Check "
+        "Groq Console usage limits or wait for the reset time shown there. "
+        "This app cannot verify when the quota resets."
+    )
 
 
 def request_groq_completion(messages, response_format, max_completion_tokens):
@@ -246,31 +436,56 @@ def request_groq_completion(messages, response_format, max_completion_tokens):
             "Groq API key is missing. Add GROQ_API_KEY to your local .env file."
         )
 
-    model = os.getenv("GROQ_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
-    try:
-        client = Groq(api_key=api_key)
-        return client.chat.completions.create(
-            model=model,
-            messages=messages,
-            response_format=response_format,
-            max_completion_tokens=max_completion_tokens,
-        )
-    except AuthenticationError:
-        raise InvalidAPIKeyError(
-            "Groq rejected the API key. Check GROQ_API_KEY in your .env file."
-        ) from None
-    except RateLimitError:
-        raise RateLimitErrorForUser(
-            "Groq's rate limit was reached. Wait a little and try again."
-        ) from None
-    except APIConnectionError:
-        raise GroqConnectionErrorForUser(
-            "Could not connect to Groq. Check your internet connection and try again."
-        ) from None
-    except APIStatusError:
-        raise GroqServiceError(
-            "Groq could not complete the request. Please try again later."
-        ) from None
+    model = get_configured_model()
+    client = Groq(api_key=api_key, max_retries=0)
+
+    for retry_number in range(MAX_RATE_LIMIT_RETRIES + 1):
+        try:
+            return client.chat.completions.create(
+                model=model,
+                messages=messages,
+                response_format=response_format,
+                max_completion_tokens=max_completion_tokens,
+            )
+        except AuthenticationError:
+            raise InvalidAPIKeyError(
+                "Groq rejected the API key. Check GROQ_API_KEY in your .env file."
+            ) from None
+        except RateLimitError as error:
+            if _is_quota_exhausted(error):
+                raise QuotaExhaustedError(_quota_exhausted_message()) from None
+
+            retry_after = _retry_after_seconds(error)
+            if retry_number >= MAX_RATE_LIMIT_RETRIES:
+                break
+            if retry_after is not None and retry_after > MAX_RETRY_WAIT_SECONDS:
+                wait_seconds = math.ceil(retry_after)
+                raise RateLimitErrorForUser(
+                    "Groq asked the app to wait at least "
+                    f"{wait_seconds} seconds before retrying. Please wait, or "
+                    "check Groq Console usage limits if the problem continues."
+                ) from None
+
+            delay = (
+                retry_after
+                if retry_after is not None
+                else _RETRY_DELAY_SECONDS * (2**retry_number)
+            )
+            time.sleep(delay)
+        except APIConnectionError:
+            raise GroqConnectionErrorForUser(
+                "Could not connect to Groq. Check your internet connection and try again."
+            ) from None
+        except APIStatusError:
+            raise GroqServiceError(
+                "Groq could not complete the request. Please try again later."
+            ) from None
+
+    raise RateLimitErrorForUser(
+        "Groq's rate limit remained active after a few attempts. The exact "
+        "limit could not be determined. Check Groq Console usage limits or "
+        "wait before trying again."
+    ) from None
 
 
 def _validate_analysis(data):
@@ -335,6 +550,42 @@ def _validate_analysis(data):
                 raise InvalidAIResponseError(
                     "Groq returned an incomplete response. Please try again."
                 )
+            if expected_type is list and not all(item.strip() for item in value):
+                raise InvalidAIResponseError(
+                    "Groq returned an incomplete response. Please try again."
+                )
+
+    job_summary = data["job_description"]["summary"].strip()
+    normalized_summary = re.sub(r"[\W_]+", " ", job_summary.casefold()).strip()
+    unavailable_summaries = {
+        "could not find description",
+        "could not find the description",
+        "could not find the job description",
+        "no description provided",
+        "no job description provided",
+        "not available",
+        "not provided",
+        "not specified",
+        "none",
+        "n a",
+    }
+    unavailable_prefixes = (
+        "could not find ",
+        "description not found",
+        "no description",
+        "no job description",
+        "unable to analyze ",
+        "unable to find ",
+    )
+    if (
+        not normalized_summary
+        or normalized_summary in unavailable_summaries
+        or normalized_summary.startswith(unavailable_prefixes)
+    ):
+        raise InvalidAIResponseError(
+            "Groq could not identify useful job-description details. "
+            "Check the description and try again."
+        )
 
     return data
 
@@ -346,15 +597,11 @@ def analyze_resume_and_job(resume_text, job_description):
             "No resume text is available. Upload a text-based PDF first."
         )
 
-    if not isinstance(job_description, str) or not job_description.strip():
-        raise EmptyJobDescriptionError(
-            "Paste a job description before starting the analysis."
-        )
-
-    if len(resume_text) > MAX_INPUT_CHARS or len(job_description) > MAX_INPUT_CHARS:
+    validate_job_description(job_description)
+    if len(resume_text) > MAX_INPUT_CHARS:
         raise InputTooLongError(
-            f"Resume text and job descriptions must each be {MAX_INPUT_CHARS:,} "
-            "characters or shorter. Please shorten the text and try again."
+            f"Resume text must be {MAX_INPUT_CHARS:,} characters or shorter. "
+            "Please shorten the text and try again."
         )
 
     source_text = json.dumps(

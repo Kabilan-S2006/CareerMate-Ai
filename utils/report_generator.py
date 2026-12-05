@@ -4,6 +4,8 @@ import math
 
 import fitz
 
+from utils.groq_analyzer import validate_job_description
+
 
 _PAGE_WIDTH = 595
 _PAGE_HEIGHT = 842
@@ -53,6 +55,7 @@ def _validate_report_data(report_data):
     if not isinstance(report_data, dict):
         raise TypeError("Report data must be provided as a dictionary.")
 
+    validate_job_description(report_data.get("job_description"))
     for field_name in ("resume_summary", "job_description_summary"):
         value = report_data.get(field_name)
         if not isinstance(value, str) or not value.strip():
@@ -239,6 +242,9 @@ def generate_improvement_report(report_data):
 
     add_heading("Job description summary")
     add_paragraph(report_data["job_description_summary"])
+
+    add_heading("Original job description")
+    add_paragraph(report_data["job_description"])
 
     semantic_results = report_data["semantic_results"]
     add_heading("Semantic matching")

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from utils.groq_analyzer import MAX_INPUT_CHARS
 from utils.semantic_matcher import (
     DEFAULT_EMBEDDING_MODEL,
     analyze_semantic_match,
@@ -263,11 +264,49 @@ class SemanticTextPreprocessingTests(unittest.TestCase):
         )
         self.assertEqual(model.encode.call_count, 2)
 
+    def test_short_and_exact_limit_job_descriptions_are_embedded_unchanged(self):
+        for job_description in ("Intern", "J" * MAX_INPUT_CHARS):
+            with self.subTest(length=len(job_description)):
+                model = unittest.mock.Mock()
+                model.encode.side_effect = [
+                    np.array([[1.0, 0.0]], dtype=np.float32),
+                    np.array([[1.0, 0.0]], dtype=np.float32),
+                ]
+
+                analyze_semantic_match(
+                    "Resume experience.",
+                    job_description,
+                    model=model,
+                )
+
+                self.assertEqual(
+                    model.encode.call_args_list[1].args[0],
+                    [job_description],
+                )
+
+    def test_job_description_over_limit_is_rejected_before_embedding(self):
+        model = unittest.mock.Mock()
+        model.encode.side_effect = [
+            np.array([[1.0, 0.0]], dtype=np.float32),
+            np.array([[1.0, 0.0]], dtype=np.float32),
+        ]
+
+        with self.assertRaises(ValueError):
+            analyze_semantic_match(
+                "Resume experience.",
+                "J" * (MAX_INPUT_CHARS + 1),
+                model=model,
+            )
+
+        model.encode.assert_not_called()
+
     def test_end_to_end_analysis_rejects_empty_resume_and_job_description(self):
         with self.assertRaisesRegex(ValueError, "resume text"):
             analyze_semantic_match("", "Job requirement.")
-        with self.assertRaisesRegex(ValueError, "job description"):
-            analyze_semantic_match("Resume text.", "  ")
+        for job_description in ("", " \t\r\n "):
+            with self.subTest(job_description=repr(job_description)):
+                with self.assertRaisesRegex(ValueError, "job description"):
+                    analyze_semantic_match("Resume text.", job_description)
 
 
 if __name__ == "__main__":

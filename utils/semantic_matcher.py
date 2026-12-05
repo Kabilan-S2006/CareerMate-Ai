@@ -5,6 +5,8 @@ import re
 import numpy as np
 import faiss
 
+from utils.groq_analyzer import validate_job_description
+
 
 DEFAULT_CHUNK_SIZE = 800
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
@@ -262,6 +264,7 @@ def analyze_semantic_match(resume_text, job_description, model=None, top_k=3):
     if not isinstance(job_description, str):
         raise TypeError("Job description must be a string.")
 
+    validate_job_description(job_description)
     resume_chunks = chunk_text(resume_text)
     requirements = chunk_text(job_description)
     if not resume_chunks:

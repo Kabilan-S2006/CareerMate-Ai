@@ -4,12 +4,14 @@ import unittest
 
 import fitz
 
+from utils.groq_analyzer import InputTooLongError, MAX_INPUT_CHARS
 from utils.report_generator import generate_improvement_report
 
 
 def create_report_data():
     return {
         "resume_summary": "A software candidate with a C++ inventory project.",
+        "job_description": "Develop inventory management software.",
         "job_description_summary": "The role develops inventory management software.",
         "semantic_results": {
             "overall_similarity_percent": 82.5,
@@ -102,6 +104,8 @@ class ReportGeneratorTests(unittest.TestCase):
         for expected_text in (
             "Resume summary",
             "A software candidate",
+            "Original job description",
+            "Develop inventory management software.",
             "Job description summary",
             "Semantic matching",
             "82.5%",
@@ -141,6 +145,28 @@ class ReportGeneratorTests(unittest.TestCase):
         invalid_data["semantic_results"]["overall_similarity_percent"] = 150
         with self.assertRaisesRegex(ValueError, "between -100 and 100"):
             generate_improvement_report(invalid_data)
+
+    def test_report_accepts_job_description_at_character_limit(self):
+        data = create_report_data()
+        data["job_description"] = "J" * MAX_INPUT_CHARS
+
+        report_bytes = generate_improvement_report(data)
+
+        self.assertTrue(report_bytes.startswith(b"%PDF-"))
+
+    def test_report_rejects_job_description_over_character_limit(self):
+        data = create_report_data()
+        data["job_description"] = "J" * (MAX_INPUT_CHARS + 1)
+
+        with self.assertRaises(InputTooLongError):
+            generate_improvement_report(data)
+
+    def test_report_rejects_empty_job_description(self):
+        data = create_report_data()
+        data["job_description"] = " \t\r\n "
+
+        with self.assertRaises(ValueError):
+            generate_improvement_report(data)
 
     def test_missing_dashboard_fields_are_rejected(self):
         invalid_data = create_report_data()

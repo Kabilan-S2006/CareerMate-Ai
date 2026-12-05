@@ -228,8 +228,12 @@ def render_dashboard(on_navigate):
                 st.caption(f"CAREER TOOL 0{index + 1}")
                 st.markdown(f"### {title}")
                 st.write(description)
-                if st.button(button_label, key=f"dashboard_{index}"):
-                    on_navigate(title)
+                st.button(
+                    button_label,
+                    key=f"dashboard_{index}",
+                    on_click=on_navigate,
+                    args=(title,),
+                )
 
     with st.expander("How to get started"):
         st.markdown(
