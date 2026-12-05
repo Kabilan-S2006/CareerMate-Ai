@@ -13,6 +13,7 @@ from ui.pages import (
     render_semantic_matching,
 )
 from ui.styles import apply_styles
+from utils.access_control import logout, render_access_gate
 from utils.groq_analyzer import (
     AnalysisError,
     analyze_resume_and_job,
@@ -107,6 +108,11 @@ def _render_sidebar():
     st.sidebar.divider()
     st.sidebar.caption(
         "Upload a resume and add a job description from Resume Analyzer."
+    )
+    st.sidebar.button(
+        "Log out",
+        key="demo_access_logout",
+        on_click=logout,
     )
 
 
@@ -309,6 +315,9 @@ def main():
         page_icon="📄",
         layout="wide",
     )
+    if not render_access_gate():
+        return
+
     _initialize_session_state()
     apply_styles()
     _render_sidebar()

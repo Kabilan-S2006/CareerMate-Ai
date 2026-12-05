@@ -220,6 +220,17 @@ directly:
 `GROQ_MODEL` is optional; the application uses `openai/gpt-oss-20b` by default.
 Restart the app after changing environment settings.
 
+The application also requires a demo access code. For local development, create
+`.streamlit/secrets.toml` and add a non-empty value:
+
+```toml
+DEMO_ACCESS_CODE = "replace_with_a_private_demo_code"
+```
+
+For Streamlit Community Cloud, add `DEMO_ACCESS_CODE` in the app's Secrets
+settings. The app denies access when this secret is missing or empty. Never
+commit the real access code.
+
 ## 11. Run the Streamlit application
 
 With the virtual environment active and the terminal at the project root:
@@ -278,8 +289,10 @@ intended to run without making live Groq API calls or requiring a Groq API key.
 
 - Keep the API key in the local `.env` file. Never commit `.env`, paste the
   key into source code, or include it in screenshots or logs.
-- `.gitignore` excludes `.env` and `.env.*`; verify that secrets are not staged
-  before pushing changes.
+- Keep `DEMO_ACCESS_CODE` in Streamlit secrets, not in source code. Never
+  commit the real access code.
+- `.gitignore` excludes `.env`, `.env.*`, and `.streamlit/secrets.toml`; verify
+  that secrets are not staged before pushing changes.
 - Resume and job-description text are sent to Groq only for features the user
   explicitly requests. Semantic matching itself runs locally after model
   download.

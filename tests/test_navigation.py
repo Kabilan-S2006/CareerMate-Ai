@@ -9,10 +9,19 @@ from unittest.mock import Mock, patch
 
 from streamlit.testing.v1 import AppTest
 
+from utils.access_control import AUTHENTICATED_KEY
+
 
 _JOB_DESCRIPTION_MARKER = (
     "JD-TRACE-MARKER-7F3A: Build an inventory application."
 )
+
+
+def _authenticated_app():
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    app = AppTest.from_file(str(app_path))
+    app.session_state[AUTHENTICATED_KEY] = True
+    return app.run()
 
 
 def _valid_analysis_response():
@@ -77,8 +86,7 @@ def _completion_response(data):
 
 class NavigationTests(unittest.TestCase):
     def test_dashboard_navigation_uses_callback_and_preserves_job_description(self):
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        app = AppTest.from_file(str(app_path)).run()
+        app = _authenticated_app()
 
         app.sidebar.radio[0].set_value("Resume Analyzer").run()
         app.text_area[0].set_value(_JOB_DESCRIPTION_MARKER).run()
@@ -121,8 +129,7 @@ class NavigationTests(unittest.TestCase):
                 app.sidebar.radio[0].set_value("Dashboard").run()
 
     def test_sidebar_navigation_loads_each_application_page(self):
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        app = AppTest.from_file(str(app_path)).run()
+        app = _authenticated_app()
 
         self.assertEqual(app.sidebar.radio[0].value, "Dashboard")
         self.assertFalse(app.exception)
@@ -162,8 +169,7 @@ class NavigationTests(unittest.TestCase):
                     )
 
     def test_groq_analysis_is_not_repeated_for_unchanged_inputs(self):
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        app = AppTest.from_file(str(app_path)).run()
+        app = _authenticated_app()
         app.sidebar.radio[0].set_value("Resume Analyzer").run()
         app.session_state["resume_text"] = "Built an inventory application."
         app.session_state["resume_filename"] = "resume.pdf"
@@ -205,8 +211,7 @@ class NavigationTests(unittest.TestCase):
         )
 
     def test_improvement_and_bullet_results_are_reused_for_same_inputs(self):
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        app = AppTest.from_file(str(app_path)).run()
+        app = _authenticated_app()
         app.sidebar.radio[0].set_value("Resume Analyzer").run()
         app.session_state["resume_text"] = (
             "- Built an inventory application."
@@ -245,8 +250,7 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(request.call_count, 2)
 
     def test_report_generator_receives_original_description_and_phase2_summary(self):
-        app_path = Path(__file__).resolve().parents[1] / "app.py"
-        app = AppTest.from_file(str(app_path)).run()
+        app = _authenticated_app()
         phase2_analysis = _valid_analysis_response()
         phase2_analysis["job_description"]["summary"] = (
             "Validated summary for JD-TRACE-MARKER-7F3A."
